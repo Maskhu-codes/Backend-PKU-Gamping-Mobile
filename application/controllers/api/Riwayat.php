@@ -8,34 +8,46 @@ class Riwayat extends RestController
     public function __construct()
     {
         parent::__construct();
+        $this->load->helper('jwt');
         $this->load->database();
     }
 
     public function list_get()
     {
-        $fs_mr = $this->get('fs_mr');
-        $page = (int)$this->get('page') ?: 1;
-        $limit = 10;
-        $offset = ($page - 1) * $limit;
-
-        if (!$fs_mr) {
-            $this->response(['status' => false, 'message' => 'MR tidak valid'], RestController::HTTP_BAD_REQUEST);
+        $authorization = $this->input->get_request_header('Authorization');
+        if (!$authorization || !preg_match('/Bearer\s+(\S+)/', $authorization, $matches)) {
+            $this->response(['status' => false, 'message' => 'Unauthorized Access'], RestController::HTTP_UNAUTHORIZED);
             return;
         }
 
-        if (strlen($fs_mr) <= 10) {
-            $fs_mr = number_format(347104100000000 + $fs_mr, 0, "", "");
+        $decoded = verify_jwt($matches[1]);
+        if (!$decoded) {
+            $this->response(['status' => false, 'message' => 'Unauthorized Access'], RestController::HTTP_UNAUTHORIZED);
+            return;
         }
+
+        $fs_mr = isset($decoded->data->fs_mr) ? normalize_patient_mr($decoded->data->fs_mr) : null;
+        if (!$fs_mr) {
+            $this->response(['status' => false, 'message' => 'Pasien belum memiliki RM'], RestController::HTTP_BAD_REQUEST);
+            return;
+        }
+
+        $page = max(1, (int) $this->get('page'));
+        $limit = 10;
+        $offset = ($page - 1) * $limit;
 
         $sql_count = "
             SELECT COUNT(*) AS total
             FROM HOSPITAL.dbo.TA_REGISTRASI a
             INNER JOIN PKU.dbo.TAC_RJ_MEDIS d ON a.FS_KD_REG = d.FS_KD_REG
-            WHERE a.FS_MR = '$fs_mr' AND a.FD_TGL_VOID = '3000-01-01'
+            WHERE a.FS_MR = ? AND a.FD_TGL_VOID = '3000-01-01'
         ";
-        $total_row = $this->db->query($sql_count)->row_array();
+        $total_row = $this->db->query($sql_count, [$fs_mr])->row_array();
         $total = $total_row ? (int)$total_row['total'] : 0;
         $total_pages = ceil($total / $limit);
+
+        $row_start = $offset + 1;
+        $row_end = $offset + $limit;
 
         $sql_data = "
             SELECT * FROM (
@@ -50,11 +62,11 @@ class Riwayat extends RestController
                 LEFT JOIN HOSPITAL.dbo.TA_LAYANAN b ON a.FS_KD_LAYANAN = b.FS_KD_LAYANAN
                 LEFT JOIN HOSPITAL.dbo.TD_PEG c ON a.FS_KD_MEDIS = c.FS_KD_PEG
                 INNER JOIN PKU.dbo.TAC_RJ_MEDIS d ON a.FS_KD_REG = d.FS_KD_REG
-                WHERE a.FS_MR = '$fs_mr' AND a.FD_TGL_VOID = '3000-01-01'
+                WHERE a.FS_MR = ? AND a.FD_TGL_VOID = '3000-01-01'
             ) AS sub
-            WHERE row_num > $offset AND row_num <= " . ($offset + $limit) . "
+            WHERE row_num BETWEEN ? AND ?
         ";
-        $data = $this->db->query($sql_data)->result_array();
+        $data = $this->db->query($sql_data, [$fs_mr, $row_start, $row_end])->result_array();
 
         $this->response([
             'status' => true,
