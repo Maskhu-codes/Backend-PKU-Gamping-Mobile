@@ -12,6 +12,7 @@ CodeIgniter 3 dan library [codeigniter-restserver](https://github.com/chriskacer
 - [Endpoint](#endpoint)
   - [Auth](#auth)
   - [Layanan (Poli)](#layanan-poli)
+  - [Berita](#berita)
   - [Dokter](#dokter)
   - [Jadwal Dokter](#jadwal-dokter)
   - [Booking Antrian](#booking-antrian)
@@ -240,6 +241,32 @@ Daftar poli/layanan aktif yang relevan (Rawat Jalan).
     ]
 }
 ```
+
+### Berita
+
+#### GET /berita atau GET /berita/list
+
+Daftar berita publik yang berstatus `published` dan tanggal publikasinya sudah
+tiba. Tidak memerlukan autentikasi.
+
+| Parameter  | Tipe | Wajib | Keterangan |
+| ---------- | ---- | :---: | ---------- |
+| `page`     | int  |       | Nomor halaman, default `1` |
+| `per_page` | int  |       | Jumlah item, default `10`, maksimum `50` |
+
+Respons `data` berisi `id_berita`, `judul_berita`, `gambar_berita`, dan
+`tanggal_publikasi`. Metadata halaman tersedia pada `pagination`.
+
+#### GET /berita/detail?id_berita={id}
+
+Mengambil isi lengkap berita yang sudah terbit. Berita draft, publikasi
+terjadwal, dan ID yang tidak ditemukan mengembalikan `404`.
+
+- **Parameter**: `id_berita` (bilangan bulat positif, wajib)
+- **Autentikasi**: tidak perlu
+
+Respons `data` memuat `id_berita`, `judul_berita`, `isi_berita`,
+`gambar_berita`, dan `tanggal_publikasi`.
 
 ### Dokter
 

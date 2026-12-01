@@ -63,7 +63,11 @@ $route['api/user/fcm-token/revoke']['POST'] = 'api/auth/fcmTokenRevoke';
 $route['api/auth/cek-nik']['POST'] = 'api/auth/cekNik';
 $route['api/beranda']['GET'] = 'api/beranda/index';
 $route['api/antrean']['GET'] = 'api/antrean/status';
+<<<<<<< HEAD
 $route['api/notifikasi']['GET'] = 'api/notifikasi/index';
 $route['api/notifikasi/read']['POST'] = 'api/notifikasi/read';
 $route['api/notifikasi/cek-antrean']['POST'] = 'api/notifikasi/cekAntrean';
 $route['api/notifikasi/test']['POST'] = 'api/notifikasi/test';
+=======
+$route['api/berita']['GET'] = 'api/berita/list';
+>>>>>>> 61d9d63 (backend untuk berita)

@@ -129,6 +129,15 @@ Untuk kebijakan endpoint lainnya, lihat bagian Autentikasi di [README.md](README
 - **Header**: `Authorization: Bearer <TOKEN>`
 - MR diambil dari JWT. `fs_mr` pada query string tidak dipakai. Detail laboratorium dibatasi ke transaksi milik pasien pada token.
 
+### 11. Berita
+- **Daftar**: `GET /berita` atau `GET /berita/list`
+- **Detail**: `GET /berita/detail?id_berita=<id>`
+- Tidak memerlukan autentikasi.
+- Daftar menerima `page` (default `1`) dan `per_page` (default `10`, maksimum `50`).
+- Hanya berita berstatus `published` dengan `tanggal_publikasi` yang sudah tiba yang dikembalikan. Berita draft atau terjadwal tidak terlihat.
+- Daftar menampilkan `id_berita`, `judul_berita`, `gambar_berita`, dan `tanggal_publikasi`; detail juga memuat `isi_berita`.
+- Detail membalas `404` jika berita tidak ditemukan atau belum dipublikasikan.
+
 ### Catatan Integrasi
 - JWT login dan registrasi menyimpan identitas pada `data.fs_mr`. Endpoint pasien memetakan No. RM pendek ke format SIMRS yang digunakan saat ini sebelum query.
 - `POST /booking/simpan` dan `POST /bpjs/registrasi` tetap menerima `fs_mr` agar kompatibel dengan klien yang ada, tetapi nilainya harus cocok dengan MR pada JWT.
