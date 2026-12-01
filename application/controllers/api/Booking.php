@@ -5,10 +5,13 @@ use chriskacerguis\RestServer\RestController;
 
 class Booking extends RestController {
 
+    private $db_local;
+
     public function __construct() {
         parent::__construct();
-        $this->load->helper('jwt');
+        $this->load->helper(['jwt', 'fcm']);
         $this->load->database();
+        $this->db_local = $this->load->database('local', TRUE);
     }
 
     public function test_koneksi_get()
@@ -244,6 +247,29 @@ class Booking extends RestController {
         if ($this->db->trans_status() === FALSE) {
             $this->response(['status' => false, 'message' => 'Gagal menyimpan booking'], RestController::HTTP_INTERNAL_SERVER_ERROR);
         } else {
+            // Kirim push notification pendaftaran antrean (non-blocking terhadap respon sukses booking)
+            try {
+                $poli_row = $this->db->query("SELECT FS_NM_LAYANAN FROM TA_LAYANAN WHERE FS_KD_LAYANAN = ?", [$fs_kd_layanan])->row_array();
+                $dokter_row = $this->db->query("SELECT FS_NM_PEG FROM TD_PEG WHERE FS_KD_PEG = ?", [$fs_kd_petugas_medis])->row_array();
+                $nama_poli = $poli_row ? trim((string) $poli_row['FS_NM_LAYANAN']) : 'Poli Tujuan';
+                $nama_dokter = $dokter_row ? trim((string) $dokter_row['FS_NM_PEG']) : '';
+                $tgl_label = fcm_format_tanggal_id($fd_tgl_antrian);
+                $jam_label = $fs_jam_mulai !== '' ? " pukul {$fs_jam_mulai} WIB" : '';
+                $dokter_label = $nama_dokter !== '' ? " ({$nama_dokter})" : '';
+
+                fcm_dispatch_patient_notification($this->db_local, [
+                    'fs_user_id' => $decoded->data->fs_id ?? null,
+                    'fs_mr'      => $fs_mr_full,
+                    'title'      => 'Antrean Kamu Terdaftar',
+                    'body'       => "Antrean kamu nomor {$NOURUT} di {$nama_poli}{$dokter_label} pada {$tgl_label}{$jam_label}.",
+                    'category'   => 'antrean',
+                    'route'      => '/queue-detail',
+                    'ref_key'    => 'booking_created_' . $NOBOOKING,
+                ]);
+            } catch (\Throwable $e) {
+                log_message('error', 'Gagal dispatch notif booking simpan: ' . $e->getMessage());
+            }
+
             $this->response(['status' => true, 'message' => 'Booking berhasil', 'data' => ['no_booking' => $NOBOOKING, 'no_antrian' => $NOANTRIAN, 'no_urut' => $NOURUT]], RestController::HTTP_OK);
         }
     }
@@ -306,6 +332,19 @@ class Booking extends RestController {
             return;
         }
 
+        $booking_info = $this->db->query(
+            "SELECT TOP 1
+                a.FS_KD_TRS AS no_booking,
+                b.FN_NO_URUT AS no_urut,
+                c.FS_NM_LAYANAN AS nama_poli,
+                CONVERT(VARCHAR(10), a.FD_TGL_PERIKSA, 23) AS tanggal_periksa
+             FROM TA_TRS_BOOKING a
+             LEFT JOIN TA_TRS_ANTRIAN b ON a.FS_KD_TRS_ANTRIAN = b.FS_KD_TRS
+             LEFT JOIN TA_LAYANAN c ON a.FS_KD_LAYANAN = c.FS_KD_LAYANAN
+             WHERE a.FS_KD_TRS = ? AND a.FS_MR = ? AND a.FD_TGL_VOID = '3000-01-01'",
+            [$fs_kd_trs, $fs_mr]
+        )->row_array();
+
         $query = $this->db->query(
             "UPDATE TA_TRS_BOOKING
              SET FD_TGL_VOID = ?
@@ -320,6 +359,24 @@ class Booking extends RestController {
         if ($this->db->affected_rows() === 0) {
             $this->response(['status' => false, 'message' => 'Booking aktif tidak ditemukan untuk pasien ini'], RestController::HTTP_NOT_FOUND);
             return;
+        }
+
+        try {
+            $no_urut = ($booking_info && !empty($booking_info['no_urut'])) ? (int) $booking_info['no_urut'] : '';
+            $nama_poli = ($booking_info && !empty($booking_info['nama_poli'])) ? trim((string) $booking_info['nama_poli']) : 'Poli Tujuan';
+            $nomor_label = $no_urut !== '' ? " nomor {$no_urut}" : '';
+
+            fcm_dispatch_patient_notification($this->db_local, [
+                'fs_user_id' => $decoded->data->fs_id ?? null,
+                'fs_mr'      => $fs_mr,
+                'title'      => 'Antrean Kamu Dibatalkan',
+                'body'       => "Antrean kamu{$nomor_label} di {$nama_poli} (kode booking {$fs_kd_trs}) telah dibatalkan.",
+                'category'   => 'antrean',
+                'route'      => '/queue-detail',
+                'ref_key'    => 'booking_cancelled_' . $fs_kd_trs,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'Gagal dispatch notif batal booking: ' . $e->getMessage());
         }
 
         $this->response(['status' => true, 'message' => 'Booking berhasil dibatalkan'], RestController::HTTP_OK);

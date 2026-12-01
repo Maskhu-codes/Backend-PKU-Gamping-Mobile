@@ -662,22 +662,40 @@ class Auth extends RestController
     {
         $decoded = $this->_verify();
         if (!$decoded) return;
-        $fcm_token   = $this->post('fcm_token');
-        $device_type = $this->post('device_type') ?: 'android';
+        $fcm_token   = trim((string) $this->post('fcm_token'));
+        $device_type = trim((string) ($this->post('device_type') ?: 'android'));
         $fs_id       = $decoded->data->fs_id;
         if (empty($fcm_token)) {
             $this->response(['status' => false, 'message' => 'FCM Token wajib diisi'], RestController::HTTP_BAD_REQUEST);
             return;
         }
         $this->db_local->query(
-            "INSERT INTO ta_user_device (fs_user_id, fs_fcm_token, fs_device_type)
-             VALUES (?, ?, ?)
-             ON DUPLICATE KEY UPDATE fs_fcm_token = VALUES(fs_fcm_token)",
+            "INSERT INTO ta_user_device (fs_user_id, fs_fcm_token, fs_device_type, fb_is_active)
+             VALUES (?, ?, ?, 1)
+             ON DUPLICATE KEY UPDATE fs_fcm_token = VALUES(fs_fcm_token), fb_is_active = 1",
             [$fs_id, $fcm_token, $device_type]
         );
         $this->response([
             'status'  => true,
             'message' => 'FCM Token perangkat berhasil didaftarkan'
+        ], RestController::HTTP_OK);
+    }
+
+    // ─── POST /user/fcm-token/revoke ─────────────────────────────────────────
+    public function fcmTokenRevoke_post()
+    {
+        $decoded = $this->_verify();
+        if (!$decoded) return;
+        $device_type = trim((string) ($this->post('device_type') ?: 'android'));
+        $fs_id       = $decoded->data->fs_id;
+
+        $this->db_local->query(
+            "UPDATE ta_user_device SET fb_is_active = 0 WHERE fs_user_id = ? AND fs_device_type = ?",
+            [$fs_id, $device_type]
+        );
+        $this->response([
+            'status'  => true,
+            'message' => 'FCM Token perangkat berhasil dinonaktifkan'
         ], RestController::HTTP_OK);
     }
 
