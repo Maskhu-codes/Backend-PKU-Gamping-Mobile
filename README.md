@@ -320,26 +320,6 @@ Menyimpan kata sandi baru setelah kode OTP berhasil diverifikasi. Token reset da
 }
 ```
 
-#### POST /user/fcm-token
-
-Mendaftarkan atau memperbarui token FCM (Firebase Cloud Messaging) perangkat pasien untuk keperluan notifikasi push.
-
-- **Header**: `Authorization: Bearer <TOKEN>`
-
-| Parameter      | Tipe   | Wajib | Keterangan                                     |
-| -------------- | ------ | :---: | ---------------------------------------------- |
-| `fcm_token`    | string |   ✔   | Token FCM dari perangkat                       |
-| `device_type`  | string |       | Tipe perangkat: `android` (default) atau `ios` |
-
-**Response `200`**
-
-```json
-{
-    "status": true,
-    "message": "FCM Token perangkat berhasil didaftarkan"
-}
-```
-
 ### Layanan (Poli)
 
 #### GET /layanan/list

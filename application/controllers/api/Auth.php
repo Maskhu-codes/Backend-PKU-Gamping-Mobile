@@ -12,7 +12,7 @@ class Auth extends RestController
     public function __construct()
     {
         parent::__construct();
-        $this->load->helper('jwt');
+        $this->load->helper(['jwt', 'otp_email']);
         // Koneksi ke database akun pasien (MySQL lokal)
         $this->db_local = $this->load->database('local', TRUE);
         // Koneksi ke database SIMRS (SQL Server)
@@ -438,7 +438,7 @@ class Auth extends RestController
         ]);
         // Kirim OTP via email
         try {
-            $this->_sendOtpEmail($email, $otp);
+            send_otp_email($email, $otp);
         } catch (\Exception $e) {
             log_message('error', 'Gagal kirim email OTP: ' . $e->getMessage());
         }
@@ -491,7 +491,7 @@ class Auth extends RestController
             'fd_created_at'  => date('Y-m-d H:i:s'),
         ]);
         try {
-            $this->_sendOtpEmail($email, $otp);
+            send_otp_email($email, $otp);
         } catch (\Exception $e) {
             log_message('error', 'Gagal kirim email OTP: ' . $e->getMessage());
         }
@@ -689,35 +689,5 @@ class Auth extends RestController
             'status'  => true,
             'message' => 'FCM Token perangkat berhasil dinonaktifkan'
         ], RestController::HTTP_OK);
-    }
-
-    // ─── Helper: Kirim Email OTP ─────────────────────────────────────────────
-    private function _sendOtpEmail($email, $otp)
-    {
-        $this->load->library('email');
-        $config = [
-            'protocol'  => 'smtp',
-            'smtp_host' => 'ssl://smtp.gmail.com',
-            'smtp_port' => 465,
-            'smtp_user' => 'emailpengirim@gmail.com',     // Sesuaikan email Gmail pengirim
-            'smtp_pass' => 'abcd efgh ijkl mnop',          // Sesuaikan App Password Gmail
-            'mailtype'  => 'html',
-            'charset'   => 'utf-8',
-            'newline'   => "\r\n",
-        ];
-        $this->email->initialize($config);
-        $this->email->from('noreply@pkugamping.com', 'RS PKU Muhammadiyah Gamping');
-        $this->email->to($email);
-        $this->email->subject('Kode OTP Reset Kata Sandi - RS PKU Gamping');
-        $this->email->message("
-            <h3>Reset Kata Sandi</h3>
-            <p>Kode OTP Anda adalah:</p>
-            <h1 style='color: #1E40AF; letter-spacing: 8px;'>$otp</h1>
-            <p>Kode ini berlaku selama <strong>10 menit</strong>.</p>
-            <p>Jika Anda tidak meminta reset kata sandi, abaikan email ini.</p>
-            <br>
-            <p>Salam,<br>RS PKU Muhammadiyah Gamping</p>
-        ");
-        @$this->email->send();
     }
 }
