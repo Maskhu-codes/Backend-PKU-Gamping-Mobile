@@ -12,6 +12,7 @@ CodeIgniter 3 dan library [codeigniter-restserver](https://github.com/chriskacer
 - [Endpoint](#endpoint)
   - [Auth](#auth)
   - [Layanan (Poli)](#layanan-poli)
+  - [Berita](#berita)
   - [Dokter](#dokter)
   - [Jadwal Dokter](#jadwal-dokter)
   - [Booking Antrian](#booking-antrian)
@@ -358,6 +359,32 @@ Daftar poli/layanan aktif yang relevan (Rawat Jalan).
 }
 ```
 
+### Berita
+
+#### GET /berita atau GET /berita/list
+
+Daftar berita publik yang berstatus `published` dan tanggal publikasinya sudah
+tiba. Tidak memerlukan autentikasi.
+
+| Parameter  | Tipe | Wajib | Keterangan |
+| ---------- | ---- | :---: | ---------- |
+| `page`     | int  |       | Nomor halaman, default `1` |
+| `per_page` | int  |       | Jumlah item, default `10`, maksimum `50` |
+
+Respons `data` berisi `id_berita`, `judul_berita`, `gambar_berita`, dan
+`tanggal_publikasi`. Metadata halaman tersedia pada `pagination`.
+
+#### GET /berita/detail?id_berita={id}
+
+Mengambil isi lengkap berita yang sudah terbit. Berita draft, publikasi
+terjadwal, dan ID yang tidak ditemukan mengembalikan `404`.
+
+- **Parameter**: `id_berita` (bilangan bulat positif, wajib)
+- **Autentikasi**: tidak perlu
+
+Respons `data` memuat `id_berita`, `judul_berita`, `isi_berita`,
+`gambar_berita`, dan `tanggal_publikasi`.
+
 ### Dokter
 
 #### GET /dokter/list
@@ -446,8 +473,24 @@ Membuat booking/pendaftaran jadwal dokter.
 }
 ```
 
-Aturan validasi: MR + tanggal lahir harus cocok, kuota tidak penuh, maksimal
-1 booking per jadwal dan 3 pendaftaran per hari.
+Aturan validasi: MR + tanggal lahir harus cocok, kuota tidak penuh, dan pasien
+hanya dapat memiliki satu booking aktif untuk tanggal hari ini atau mendatang.
+Booking yang sudah dibatalkan melalui `FD_TGL_VOID` tidak menghalangi pendaftaran
+baru; riwayatnya tetap tersimpan.
+
+- **Response `409`**: pasien masih memiliki booking aktif dan harus membatalkannya
+  sebelum membuat booking baru.
+
+#### POST /booking/batal
+
+Membatalkan booking aktif milik pasien yang login dengan mengisi
+`TA_TRS_BOOKING.FD_TGL_VOID` dengan tanggal pembatalan. Data booking tidak
+dihapus secara fisik.
+
+- **Header**: `Authorization: Bearer <TOKEN>`
+- **Body**: `fs_kd_trs` (string, wajib) - Nomor booking
+- **Response `200`**: `{"status": true, "message": "Booking berhasil dibatalkan"}`
+- **Response `404`**: booking aktif tidak ditemukan untuk pasien tersebut.
 
 #### GET /booking/aktif
 

@@ -5,10 +5,13 @@ use chriskacerguis\RestServer\RestController;
 
 class Booking extends RestController {
 
+    private $db_local;
+
     public function __construct() {
         parent::__construct();
-        $this->load->helper('jwt');
+        $this->load->helper(['jwt', 'fcm']);
         $this->load->database();
+        $this->db_local = $this->load->database('local', TRUE);
     }
 
     public function test_koneksi_get()
@@ -98,26 +101,25 @@ class Booking extends RestController {
             return;
         }
 
-        $row_count = $this->db->query(
-            "SELECT * FROM TA_TRS_BOOKING 
-             WHERE FS_MR = ? AND FS_KD_LAYANAN = ? AND FD_TGL_PERIKSA = ? AND FS_KD_PETUGAS_MEDIS = ? AND FS_KD_SESION_POLI = ? AND FD_TGL_VOID = '3000-01-01'",
-            [$fs_mr_full, $fs_kd_layanan, $fd_tgl_antrian, $fs_kd_petugas_medis, $fs_kd_sesion_poli]
-        )->num_rows();
+        $this->db->trans_start();
 
-        $row_count2 = $this->db->query(
-            "SELECT * FROM TA_TRS_BOOKING WHERE FS_MR = ? AND FD_TGL_TRS = ? AND FD_TGL_VOID='3000-01-01'",
+        $active_booking_query = $this->db->query(
+            "SELECT TOP 1 FS_KD_TRS
+             FROM TA_TRS_BOOKING WITH (UPDLOCK, HOLDLOCK)
+             WHERE FS_MR = ? AND FD_TGL_PERIKSA >= ? AND FD_TGL_VOID = '3000-01-01'",
             [$fs_mr_full, $today]
-        )->num_rows();
-
-        if ($row_count >= 1) {
-            $this->response(['status' => false, 'message' => 'Anda Sudah Terdaftar 2 kali di jadwal ini'], RestController::HTTP_BAD_REQUEST);
-            return;
-        } elseif ($row_count2 >= 3) {
-            $this->response(['status' => false, 'message' => 'Maksimal Pendaftaran 3 kali sehari'], RestController::HTTP_BAD_REQUEST);
+        );
+        if (!$active_booking_query) {
+            $this->db->trans_rollback();
+            $this->response(['status' => false, 'message' => 'Gagal memeriksa booking aktif'], RestController::HTTP_INTERNAL_SERVER_ERROR);
             return;
         }
 
-        $this->db->trans_start();
+        if ($active_booking_query->num_rows() > 0) {
+            $this->db->trans_rollback();
+            $this->response(['status' => false, 'message' => 'Anda masih memiliki booking aktif. Batalkan booking tersebut sebelum mendaftar lagi.'], RestController::HTTP_CONFLICT);
+            return;
+        }
 
         $q_urut = $this->db->query(
             "SELECT fn_no_urut FROM ta_no_antrian WHERE fd_tgl_antrian = ? AND fs_kd_layanan = ? AND fb_prioritas = 0 AND fs_kd_petugas_medis = ?",
@@ -245,6 +247,29 @@ class Booking extends RestController {
         if ($this->db->trans_status() === FALSE) {
             $this->response(['status' => false, 'message' => 'Gagal menyimpan booking'], RestController::HTTP_INTERNAL_SERVER_ERROR);
         } else {
+            // Kirim push notification pendaftaran antrean (non-blocking terhadap respon sukses booking)
+            try {
+                $poli_row = $this->db->query("SELECT FS_NM_LAYANAN FROM TA_LAYANAN WHERE FS_KD_LAYANAN = ?", [$fs_kd_layanan])->row_array();
+                $dokter_row = $this->db->query("SELECT FS_NM_PEG FROM TD_PEG WHERE FS_KD_PEG = ?", [$fs_kd_petugas_medis])->row_array();
+                $nama_poli = $poli_row ? trim((string) $poli_row['FS_NM_LAYANAN']) : 'Poli Tujuan';
+                $nama_dokter = $dokter_row ? trim((string) $dokter_row['FS_NM_PEG']) : '';
+                $tgl_label = fcm_format_tanggal_id($fd_tgl_antrian);
+                $jam_label = $fs_jam_mulai !== '' ? " pukul {$fs_jam_mulai} WIB" : '';
+                $dokter_label = $nama_dokter !== '' ? " ({$nama_dokter})" : '';
+
+                fcm_dispatch_patient_notification($this->db_local, [
+                    'fs_user_id' => $decoded->data->fs_id ?? null,
+                    'fs_mr'      => $fs_mr_full,
+                    'title'      => 'Antrean Kamu Terdaftar',
+                    'body'       => "Antrean kamu nomor {$NOURUT} di {$nama_poli}{$dokter_label} pada {$tgl_label}{$jam_label}.",
+                    'category'   => 'antrean',
+                    'route'      => '/queue-detail',
+                    'ref_key'    => 'booking_created_' . $NOBOOKING,
+                ]);
+            } catch (\Throwable $e) {
+                log_message('error', 'Gagal dispatch notif booking simpan: ' . $e->getMessage());
+            }
+
             $this->response(['status' => true, 'message' => 'Booking berhasil', 'data' => ['no_booking' => $NOBOOKING, 'no_antrian' => $NOANTRIAN, 'no_urut' => $NOURUT]], RestController::HTTP_OK);
         }
     }
@@ -291,5 +316,69 @@ class Booking extends RestController {
         } else {
             $this->response(['status' => false, 'message' => 'Tidak ada pendaftaran aktif'], RestController::HTTP_NOT_FOUND);
         }
+    }
+
+    public function batal_post()
+    {
+        $decoded = $this->_verify();
+        if (!$decoded) {
+            return;
+        }
+
+        $fs_mr = isset($decoded->data->fs_mr) ? normalize_patient_mr($decoded->data->fs_mr) : null;
+        $fs_kd_trs = trim((string) $this->post('fs_kd_trs'));
+        if (empty($fs_mr) || $fs_kd_trs === '') {
+            $this->response(['status' => false, 'message' => 'Nomor booking wajib diisi'], RestController::HTTP_BAD_REQUEST);
+            return;
+        }
+
+        $booking_info = $this->db->query(
+            "SELECT TOP 1
+                a.FS_KD_TRS AS no_booking,
+                b.FN_NO_URUT AS no_urut,
+                c.FS_NM_LAYANAN AS nama_poli,
+                CONVERT(VARCHAR(10), a.FD_TGL_PERIKSA, 23) AS tanggal_periksa
+             FROM TA_TRS_BOOKING a
+             LEFT JOIN TA_TRS_ANTRIAN b ON a.FS_KD_TRS_ANTRIAN = b.FS_KD_TRS
+             LEFT JOIN TA_LAYANAN c ON a.FS_KD_LAYANAN = c.FS_KD_LAYANAN
+             WHERE a.FS_KD_TRS = ? AND a.FS_MR = ? AND a.FD_TGL_VOID = '3000-01-01'",
+            [$fs_kd_trs, $fs_mr]
+        )->row_array();
+
+        $query = $this->db->query(
+            "UPDATE TA_TRS_BOOKING
+             SET FD_TGL_VOID = ?
+             WHERE FS_KD_TRS = ? AND FS_MR = ? AND FD_TGL_VOID = '3000-01-01'",
+            [date('Y-m-d'), $fs_kd_trs, $fs_mr]
+        );
+        if (!$query) {
+            $this->response(['status' => false, 'message' => 'Gagal membatalkan booking'], RestController::HTTP_INTERNAL_SERVER_ERROR);
+            return;
+        }
+
+        if ($this->db->affected_rows() === 0) {
+            $this->response(['status' => false, 'message' => 'Booking aktif tidak ditemukan untuk pasien ini'], RestController::HTTP_NOT_FOUND);
+            return;
+        }
+
+        try {
+            $no_urut = ($booking_info && !empty($booking_info['no_urut'])) ? (int) $booking_info['no_urut'] : '';
+            $nama_poli = ($booking_info && !empty($booking_info['nama_poli'])) ? trim((string) $booking_info['nama_poli']) : 'Poli Tujuan';
+            $nomor_label = $no_urut !== '' ? " nomor {$no_urut}" : '';
+
+            fcm_dispatch_patient_notification($this->db_local, [
+                'fs_user_id' => $decoded->data->fs_id ?? null,
+                'fs_mr'      => $fs_mr,
+                'title'      => 'Antrean Kamu Dibatalkan',
+                'body'       => "Antrean kamu{$nomor_label} di {$nama_poli} (kode booking {$fs_kd_trs}) telah dibatalkan.",
+                'category'   => 'antrean',
+                'route'      => '/queue-detail',
+                'ref_key'    => 'booking_cancelled_' . $fs_kd_trs,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'Gagal dispatch notif batal booking: ' . $e->getMessage());
+        }
+
+        $this->response(['status' => true, 'message' => 'Booking berhasil dibatalkan'], RestController::HTTP_OK);
     }
 }
